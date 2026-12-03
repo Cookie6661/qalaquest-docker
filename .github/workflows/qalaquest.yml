@@ -1,0 +1,46 @@
+name: QalaQuest CI and delivery
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t qalaquest:ci .
+
+      - name: Smoke test
+        run: |
+          docker run -d --name qalaquest-ci -p 127.0.0.1:8080:80 qalaquest:ci
+          base=http://127.0.0.1:8080
+          curl -fsS --retry 6 --retry-all-errors --retry-delay 1 --max-time 5 "$base/" -o index-check.html
+          grep -Fq 'id="root"' index-check.html
+          for route in plans weather; do
+            curl -fsS "$base/$route" -o route-check.html
+            cmp index-check.html route-check.html
+          done
+          curl -fsS "$base/demo-weather.json" -o weather-check.json
+          jq -e '.astana.current.temperature_2m == 12' weather-check.json
+
+      - name: Save image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save -o qalaquest.tar qalaquest:ci
+
+      - name: Upload image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: qalaquest-image
+          path: qalaquest.tar
+          if-no-files-found: error
